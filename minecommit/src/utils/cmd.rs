@@ -8,7 +8,7 @@ use std::{
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -70,10 +70,37 @@ pub fn git_cmd(
     cmd
 }
 
-pub fn git_repo_exists(git_dir: &str) -> Result<PathBuf> {
-    let git_dir = PathBuf::from(git_dir);
+pub fn git_init_bare(git_dir: impl AsRef<OsStr>, branch: &str) -> Result<()> {
+    let git_dir = PathBuf::from(git_dir.as_ref());
+    if let Some(parent) = git_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create git repository parent {parent:?}"))?;
+    }
+    let mut cmd = Command::new("git");
+    cmd.args(["init", "--bare", "--initial-branch"])
+        .arg(branch)
+        .arg(&git_dir);
+    exec(cmd, None).context("failed to initialize bare git repository")?;
+    Ok(())
+}
+
+pub fn git_config_set(git_dir: impl AsRef<OsStr>, key: &str, value: &str) -> Result<()> {
+    let cmd = git_cmd(git_dir, ["config", key, value]);
+    exec(cmd, None).context("failed to configure git repository")?;
+    Ok(())
+}
+
+pub fn git_repo_exists(git_dir: impl AsRef<OsStr>) -> Result<PathBuf> {
+    let git_dir = PathBuf::from(git_dir.as_ref());
     let cmd = git_cmd(&git_dir, ["rev-parse", "--is-bare-repository"]);
-    let _ = exec(cmd, None)?;
+    let result = exec(cmd, None)?;
+    ensure!(
+        result.trim() == "true",
+        "Git repository is not bare: {git_dir:?}"
+    );
     Ok(git_dir)
 }
 

@@ -5,7 +5,9 @@ use clap::{Parser, Subcommand};
 use clap_verbosity_flag::{InfoLevel, Verbosity};
 use minecommit::{
     Config,
-    utils::cmd::{git_cmd, git_count_objects, git_repack, git_repo_exists},
+    utils::cmd::{
+        git_cmd, git_config_set, git_count_objects, git_init_bare, git_repack, git_repo_exists,
+    },
 };
 
 /// MineCommit - Commit your Minecraft world to Git
@@ -39,17 +41,17 @@ enum CliSubcommand {
         /// Path to your save
         save_dir: PathBuf,
         /// Path to the bare Git repository
-        #[arg(value_parser = git_repo_exists)]
+        /// The repository is created automatically when the path does not exist.
         git_dir: PathBuf,
         /// Commit to this branch.
-        #[arg(short, long)]
+        #[arg(short, long, default_value = "main")]
         branch: String,
         /// Commit as initial commit.
         #[arg(long)]
         init: bool,
         /// Commit message.
         #[arg(short, long)]
-        message: String,
+        message: Option<String>,
         /// Automatically repack loose objects.
         #[arg(long = "repack", default_value_t = false)]
         use_repack: bool,
@@ -113,11 +115,26 @@ fn main() -> Result<(), anyhow::Error> {
             extra_patterns,
             ignore_patterns,
         } => {
+            let repo_created = if git_dir.exists() {
+                git_repo_exists(&git_dir)?;
+                false
+            } else {
+                git_init_bare(&git_dir, &branch)?;
+                git_config_set(&git_dir, "gc.auto", "0")?;
+                git_config_set(&git_dir, "core.logAllRefUpdates", "true")?;
+                true
+            };
+            let message = message.unwrap_or_else(|| {
+                format!(
+                    "Backup {}",
+                    chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                )
+            });
             let parents = {
                 let mut cmd = git_cmd(&git_dir, ["rev-parse", &format!("{branch}^{{commit}}")]);
                 let out = cmd.output().context("failed to run git rev-parse")?;
                 let branch_exists = out.status.success();
-                match (branch_exists, init) {
+                match (branch_exists, init || repo_created) {
                     (true, false) => {
                         vec![
                             String::from_utf8(out.stdout)
